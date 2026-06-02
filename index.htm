@@ -102,7 +102,7 @@
   </div>
 
   <script>
-    // ⚠️ 請在此處填入您部署好的 Google Apps Script 網頁應用程式 URL
+    // ⚠️ 您的 Google Apps Script 網頁應用程式 URL
     const API_URL = "https://script.google.com/macros/s/AKfycbyTSUEpJu_TO4EFZQv99NMUDdwWzZ44_1-elSWofKu9N3-crdKeOx_L8_a7RPOz08eILw/exec";
 
     let allBills = [];
@@ -127,13 +127,18 @@
       }
     }
 
+    // 渲染票據列表（已修正 Date 解析與字串顯示 Bug）
     function renderBills() {
       const container = document.getElementById('bill-list');
       container.innerHTML = '';
       
       const filtered = allBills
         .filter(bill => bill.Status === currentTab)
-        .sort((a, b) => new Date(a.DueDate) - new Date(b.DueDate));
+        .sort((a, b) => {
+          const dateA = a.DueDate ? a.DueDate.substring(0, 10) : '';
+          const dateB = b.DueDate ? b.DueDate.substring(0, 10) : '';
+          return new Date(dateA) - new Date(dateB);
+        });
       
       if (filtered.length === 0) {
         container.innerHTML = `<div class="text-center text-gray-400 py-12 text-sm">目前沒有這個類別的票據</div>`;
@@ -144,14 +149,21 @@
       today.setHours(0,0,0,0);
 
       filtered.forEach(bill => {
-        const dueDate = new Date(bill.DueDate + "T00:00:00");
+        // 💥 Bug 修正點：統一截取前 10 碼（YYYY-MM-DD），防止 ISO 時間格式造成解析失敗
+        const dueDateStr = bill.DueDate ? bill.DueDate.substring(0, 10) : '';
+        const dueDate = new Date(dueDateStr + "T00:00:00");
+        
         const timeDiff = dueDate.getTime() - today.getTime();
-        const daysDiff = Math.ceil(timeDiff / (1000 * 3600 * 24));
+        const daysDiff = Math.round(timeDiff / (1000 * 3600 * 24)); // 改用 Math.round 消除小時差
         
         let dayText = '';
-        if (daysDiff > 0) { dayText = `剩餘 ${daysDiff} 天後到期`; } 
-        else if (daysDiff === 0) { dayText = `⚠️ 今天到期`; } 
-        else { dayText = `❌ 已過期 ${Math.abs(daysDiff)} 天`; }
+        if (daysDiff > 0) { 
+          dayText = `剩餘 ${daysDiff} 天後到期`; 
+        } else if (daysDiff === 0) { 
+          dayText = `⚠️ 今天到期`; 
+        } else { 
+          dayText = `❌ 已過期 ${Math.abs(daysDiff)} 天`; 
+        }
 
         const card = document.createElement('div');
         card.className = "bg-white p-4 rounded-xl shadow-xs border border-gray-100 flex justify-between items-center cursor-pointer hover:bg-gray-50 active:bg-gray-100 transition-colors";
@@ -160,7 +172,7 @@
         card.innerHTML = `
           <div>
             <div class="font-bold text-gray-900">${bill.Name}</div>
-            <div class="text-xs text-gray-400 mt-0.5"><span class="bg-gray-100 px-2 py-0.5 rounded-md text-gray-500 mr-1">${bill.Category}</span> 到期日: ${bill.DueDate}</div>
+            <div class="text-xs text-gray-400 mt-0.5"><span class="bg-gray-100 px-2 py-0.5 rounded-md text-gray-500 mr-1">${bill.Category}</span> 到期日: ${dueDateStr}</div>
           </div>
           <div class="text-sm font-medium ${daysDiff <= 0 ? 'text-red-500 font-bold' : daysDiff <= 5 ? 'text-amber-500' : 'text-gray-500'}">
             ${bill.Status === 'Paid' ? '✅ 已支付' : dayText}
@@ -191,18 +203,20 @@
         document.getElementById('edit-actions').classList.add('hidden');
         toggleRecurringFields();
       } else if (mode === 'edit' && bill) {
+        // 💥 Bug 修正點：將帶入編輯表單的日期欄位同樣進行 10 碼截取，確保 <input type="date"> 能正確顯示
+        const cleanDate = bill.DueDate ? bill.DueDate.substring(0, 10) : '';
+        
         document.getElementById('modal-title').innerText = "編輯票據資訊";
         document.getElementById('form-id').value = bill.ID;
         document.getElementById('form-name').value = bill.Name;
         document.getElementById('form-category').value = bill.Category;
-        document.getElementById('form-duedate').value = bill.DueDate;
+        document.getElementById('form-duedate').value = cleanDate;
         document.getElementById('form-recurring').checked = bill.Recurring === 'Y';
         document.getElementById('form-interval').value = bill.RecurInterval || 1;
         document.getElementById('form-unit').value = bill.RecurUnit || 'months';
         
         document.getElementById('edit-actions').classList.remove('hidden');
         
-        // 智慧判斷：如果是重複票據才顯示「刪除所有」按鈕
         const deleteAllBtn = document.getElementById('btn-delete-all');
         if (bill.Recurring === 'Y') {
           deleteAllBtn.classList.remove('hidden');
@@ -247,66 +261,4 @@
 
     function saveBill(e) {
       e.preventDefault();
-      const id = document.getElementById('form-id').value;
-      const name = document.getElementById('form-name').value;
-      const category = document.getElementById('form-category').value;
-      const duedate = document.getElementById('form-duedate').value;
-      const recurring = document.getElementById('form-recurring').checked ? 'Y' : 'N';
-      const interval = document.getElementById('form-interval').value;
-      const unit = document.getElementById('form-unit').value;
-
-      const today = new Date();
-      today.setHours(0,0,0,0);
-      const chosenDate = new Date(duedate + "T00:00:00");
-      let status = chosenDate < today ? 'Overdue' : 'Upcoming';
-
-      if (id) {
-        const original = allBills.find(b => b.ID === id);
-        if (original && original.Status === 'Paid') status = 'Paid';
-      }
-
-      const payload = {
-        action: id ? 'edit' : 'add',
-        ID: id,
-        Name: name,
-        Category: category,
-        DueDate: duedate,
-        Status: status,
-        Recurring: recurring,
-        RecurInterval: recurring === 'Y' ? interval : '',
-        RecurUnit: recurring === 'Y' ? unit : ''
-      };
-
-      sendRequest(payload);
-    }
-
-    function markAsPaidClick() {
-      const id = document.getElementById('form-id').value;
-      if (!id) return;
-      sendRequest({ action: 'pay', ID: id });
-    }
-
-    function deleteBillClick() {
-      const id = document.getElementById('form-id').value;
-      if (!id) return;
-      if (confirm('確定要刪除此筆「單期」票據資訊嗎？（其他月份不會被刪除）')) {
-        sendRequest({ action: 'delete', ID: id });
-      }
-    }
-
-    // 💥 新增：處理點擊刪除全系列重複票據
-    function deleteAllBillsClick() {
-      const name = document.getElementById('form-name').value;
-      const category = document.getElementById('form-category').value;
-      
-      if (confirm(`⚠️ 警告！\n您確定要刪除名稱為「${name}」的所有重複票據嗎？\n這將會把 Excel 中此系列的所有期數全部強制清空。`)) {
-        sendRequest({
-          action: 'delete_all',
-          Name: name,
-          Category: category
-        });
-      }
-    }
-  </script>
-</body>
-</html>
+      const id = document
